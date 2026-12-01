@@ -4,7 +4,8 @@
             [image-resizer.resize :refer [resize-fn]]
             [image-resizer.rotate :refer [rotate-90-counter-clockwise-fn]]
             [image-resizer.scale-methods :refer [speed]]
-            [beeld.metadata :as metadata :refer [orientation]])
+            [beeld.metadata :as metadata :refer [orientation]]
+            [beeld.config :refer [http-options url-connection]])
   (:import [javax.imageio ImageIO]
            [java.net URI URL]
            [java.io File]
@@ -61,7 +62,7 @@
     ([x width height quality] (scale (io/input-stream x) width height quality)))
 
   URI
-  (filesize [x] (Long/parseLong (get-in (client/head (str x)) [:headers "Content-Length"])))
+  (filesize [x] (Long/parseLong (get-in (client/head (str x) (http-options)) [:headers "Content-Length"])))
   (image-width [x] (metadata/image-width x))
   (image-height [x] (metadata/image-height x))
   (aspect-ratio [x] (/ (image-width x) (image-height x)))
@@ -82,7 +83,7 @@
     ([x width height quality] (scale (.toURL x) width height quality)))
   URL
   (filename [x] (filename (io/file (.getPath x))))
-  (filesize [x] (Long/parseLong (get-in (client/head (str x)) [:headers "Content-Length"])))
+  (filesize [x] (Long/parseLong (get-in (client/head (str x) (http-options)) [:headers "Content-Length"])))
   (image-width [x] (metadata/image-width x))
   (image-height [x] (metadata/image-height x))
   (aspect-ratio [x] (/ (image-width x) (image-height x)))
@@ -90,8 +91,8 @@
   (exif-tags [x] (metadata/tags x))
   (exif-tag [x tag] (metadata/get-tag-by-name x tag))
   (detect-image-format [x] (detect-image-format (io/input-stream x)))
-  (->bytes [x] (:body (client/get (str x) {:as :byte-array})))
-  (mime-type [x] (-> x .openConnection .getContentType))
+  (->bytes [x] (:body (client/get (str x) (assoc (http-options) :as :byte-array))))
+  (mime-type [x] (.getContentType (url-connection x)))
   (write
     ([x] (write x (System/getProperty "java.io.tmpdir")))
     ([x dest] (write x (filename x) dest))
@@ -99,7 +100,7 @@
   (scale
     ([x] (scale x 750 750))
     ([x width height] (scale x width height speed))
-    ([x width height quality] (scale (:body (client/get (str x) {:as :byte-array})) width height quality)))
+    ([x width height quality] (scale (:body (client/get (str x) (assoc (http-options) :as :byte-array))) width height quality)))
 
   String
   (filename [x]

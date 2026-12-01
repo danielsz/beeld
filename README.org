@@ -69,6 +69,9 @@ The data structure returned by ~exif-tags~ is a map of maps organized
 around standardized directories — thematic groupings of information
 such as ~Exif SubIFD~, ~File Type~, ~GPS~, etc.
 
+Note: the HTTP timeouts currently cover data/MIME operations, not
+metadata reads over URLs. See the HTTP timeouts section below.
+
 *** Image properties
 
 #+begin_src clojure
@@ -116,6 +119,52 @@ orientation tag and rotates the image accordingly.
 (beeld/write "photo.jpg" "copy.jpg" "/tmp/")          ;; 3-arity: name + dir
 (beeld/write "photo.jpg")                             ;; 1-arity: writes to system tmpdir
 #+end_src
+
+*** HTTP timeouts
+
+URL-backed operations use conservative timeouts by default: 5 seconds
+to connect and 30 seconds for each read.
+
+#+begin_src clojure
+(require '[beeld.config :as config])
+
+(config/http-options)
+;; => {:connection-timeout 5000, :socket-timeout 30000}
+
+;; per-thread override
+(binding [config/*http-options* {:socket-timeout 60000}]
+  (beeld/->bytes "https://example.com/large.jpg"))
+
+;; global override (works from any thread)
+(alter-var-root #'config/*http-options*
+                merge {:connection-timeout 10000 :socket-timeout 60000})
+
+;; 0 disables a timeout
+(binding [config/*http-options* {:connection-timeout 0 :socket-timeout 0}]
+  (beeld/->bytes "https://example.com/slow.jpg"))
+#+end_src
+
+These timeouts are applied to URL-backed ~->bytes~, ~->base64~,
+~write~, ~scale~, ~filesize~, and ~mime-type~.
+
+They are *not* yet applied to URL-backed metadata reads
+(~exif-tags~, ~image-width~, ~image-height~, ~aspect-ratio~,
+~original-date~, ~geolocation~, …) or ~detect-image-format~. Those
+still read URLs via ~clojure.java.io/input-stream~ without a timeout.
+
+~binding~ is thread-local. ~future~ and ~send~/~send-off~ convey
+bindings; ~core.async/thread~ and raw executors do not. For those,
+capture the options in the caller thread and rebind them in the
+worker:
+
+#+begin_src clojure
+(binding [config/*http-options* {:socket-timeout 60000}]
+  (let [fetch (bound-fn [] (beeld/->bytes url))]
+    (async/thread (fetch))))
+#+end_src
+
+The settings have no effect on local files, byte arrays, or
+InputStreams.
 
 *** Full protocol reference
 

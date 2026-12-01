@@ -3,7 +3,9 @@
             [clojure.string :as str]
             [clojure.java.io :as io]
             [image-resizer.scale-methods :refer [speed]]
-            [beeld.core :as sut])
+            [clj-http.client :as client]
+            [beeld.core :as sut]
+            [beeld.config :as config])
   (:import [java.io File BufferedInputStream ByteArrayOutputStream]
            [java.net URI URL]
            [java.awt.image BufferedImage]
@@ -256,3 +258,86 @@
       (is (= 3 (count cloned)))
       (is (every? #(instance? java.io.InputStream %) cloned))
       (is (every? #(pos? (.available %)) cloned)))))
+
+;;; HTTP timeouts
+
+(deftest http-options-defaults
+  (is (= {:connection-timeout 5000
+          :socket-timeout 30000}
+         (config/http-options))))
+
+(deftest http-options-overrides
+  (binding [config/*http-options* {:socket-timeout 1234}]
+    (is (= {:connection-timeout 5000
+            :socket-timeout 1234}
+           (config/http-options))))
+  (binding [config/*http-options* {:connection-timeout 0
+                                   :socket-timeout 0}]
+    (is (= {:connection-timeout 0
+            :socket-timeout 0}
+           (config/http-options)))))
+
+(deftest http-options-in-future
+  (binding [config/*http-options* {:socket-timeout 1234}]
+    (is (= 1234
+           (:socket-timeout @(future (config/http-options)))))))
+
+(deftest url-connection-timeouts
+  (let [u (URL. "file:/tmp/beeld-timeout-test")]
+    (binding [config/*http-options* {:connection-timeout 1234
+                                     :socket-timeout 5678}]
+      (let [conn (config/url-connection u)]
+        (is (= 1234 (.getConnectTimeout conn)))
+        (is (= 5678 (.getReadTimeout conn)))))
+    (let [conn (config/url-connection u)]
+      (is (= 5000 (.getConnectTimeout conn)))
+      (is (= 30000 (.getReadTimeout conn))))
+    (binding [config/*http-options* {:connection-timeout 0
+                                     :socket-timeout 0}]
+      (let [conn (config/url-connection u)]
+        (is (zero? (.getConnectTimeout conn)))
+        (is (zero? (.getReadTimeout conn)))))))
+
+(deftest http-options-passed-to-clj-http
+  (let [captured (atom nil)
+        body     (byte-array [1 2 3])]
+    (with-redefs [client/get (fn [_ opts]
+                               (reset! captured opts)
+                               {:body body})]
+      (binding [config/*http-options* {:connection-timeout 1111
+                                       :socket-timeout 2222}]
+        (is (identical? body
+                        (sut/->bytes (URL. "http://example.com/x.png"))))))
+    (is (= 1111 (:connection-timeout @captured)))
+    (is (= 2222 (:socket-timeout @captured)))
+    (is (= :byte-array (:as @captured)))))
+
+(deftest http-options-passed-to-head
+  (let [captured (atom nil)]
+    (with-redefs [client/head (fn [_ opts]
+                                (reset! captured opts)
+                                {:headers {"Content-Length" "3"}})]
+      (binding [config/*http-options* {:connection-timeout 1111
+                                       :socket-timeout 2222}]
+        (is (= 3
+               (sut/filesize (URL. "http://example.com/x.png"))))))
+    (is (= 1111 (:connection-timeout @captured)))
+    (is (= 2222 (:socket-timeout @captured)))))
+
+(deftest http-options-passed-to-scale
+  (let [captured (atom nil)
+        png      (create-test-png)]
+    (with-redefs [client/get (fn [_ opts]
+                               (reset! captured opts)
+                               {:body png})]
+      (binding [config/*http-options* {:connection-timeout 1111
+                                       :socket-timeout 2222}]
+        (is (bytes? (sut/scale (URL. "http://example.com/x.png") 50 50)))))
+    (is (= 1111 (:connection-timeout @captured)))
+    (is (= 2222 (:socket-timeout @captured)))))
+
+(deftest mime-type-url
+  (let [f (io/file test-dir "test_mime_url.png")]
+    (write-test-file f (create-test-png))
+    (is (= "image/png" (sut/mime-type (io/as-url f))))
+    (io/delete-file f)))
